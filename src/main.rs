@@ -234,6 +234,7 @@ impl<P: PueueClientOps> App<P> {
             help_scroll_offset: self.help_scroll_offset,
             custom_commands: &self.config.custom_commands,
             config_path: self.config.config_path.as_deref(),
+            columns: &self.config.columns,
         };
 
         ui::draw(frame, &mut ui_state);
@@ -776,7 +777,8 @@ impl<P: PueueClientOps> App<P> {
                     .tasks
                     .iter()
                     .filter(|(id, task)| {
-                        ui::format_task(**id, task, &now).matches_filter(filter_text)
+                        ui::format_task(**id, task, &now)
+                            .matches_filter(filter_text, &self.config.columns)
                     })
                     .map(|(id, _)| *id)
                     .collect();

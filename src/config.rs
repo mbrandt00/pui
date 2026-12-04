@@ -4,13 +4,55 @@ use serde::Deserialize;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-#[derive(Debug, Deserialize, Default, Clone)]
+#[derive(Debug, Deserialize, Clone)]
 pub struct Config {
     #[serde(default)]
     pub custom_commands: BTreeMap<String, CustomCommand>,
+    /// Task table columns, in display order (the selection marker is always shown first)
+    #[serde(default = "Column::default_columns")]
+    pub columns: Vec<Column>,
     /// Path the config was loaded from (for error messages)
     #[serde(skip)]
     pub config_path: Option<PathBuf>,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            custom_commands: BTreeMap::new(),
+            columns: Column::default_columns(),
+            config_path: None,
+        }
+    }
+}
+
+/// A column of the task table
+#[derive(Debug, Deserialize, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Column {
+    Id,
+    Path,
+    Command,
+    End,
+    Duration,
+    Status,
+    Group,
+    Label,
+    Priority,
+}
+
+impl Column {
+    /// The columns shown when the config doesn't set `columns`
+    pub fn default_columns() -> Vec<Column> {
+        vec![
+            Column::Id,
+            Column::Path,
+            Column::Command,
+            Column::End,
+            Column::Duration,
+            Column::Status,
+        ]
+    }
 }
 
 #[derive(Debug, Deserialize, Clone)]
@@ -141,6 +183,38 @@ editor = { key = "ctrl+e", cmd = ["nvim", "."] }
         let toml = "";
         let config: Config = toml::from_str(toml).unwrap();
         assert!(config.custom_commands.is_empty());
+    }
+
+    #[test]
+    fn test_config_columns_default() {
+        let config: Config = toml::from_str("").unwrap();
+        assert_eq!(config.columns, Column::default_columns());
+        assert_eq!(Config::default().columns, Column::default_columns());
+    }
+
+    #[test]
+    fn test_config_columns_opt_in() {
+        let toml = r#"
+columns = ["id", "group", "priority", "label", "status", "duration"]
+"#;
+        let config: Config = toml::from_str(toml).unwrap();
+        assert_eq!(
+            config.columns,
+            vec![
+                Column::Id,
+                Column::Group,
+                Column::Priority,
+                Column::Label,
+                Column::Status,
+                Column::Duration,
+            ]
+        );
+    }
+
+    #[test]
+    fn test_config_columns_unknown_name_is_error() {
+        let toml = r#"columns = ["id", "nope"]"#;
+        assert!(toml::from_str::<Config>(toml).is_err());
     }
 
     #[test]

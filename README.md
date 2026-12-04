@@ -11,7 +11,7 @@ Pui can manage long-running services. It is also useful for finite-lived process
 - **Real-time monitoring** — task statuses refresh automatically
 - **Task management** — start, pause, kill, restart, and remove tasks
 - **Streaming log viewer** — real-time log streaming with autoscroll
-- **Task filtering** — interactive text filter across all columns (id, status, command, path)
+- **Task filtering** — interactive text filter across id, status, command, path, and any shown group/label/priority column
 - **Column sorting** — sort tasks by id, status, command, or path
 - **Multi-select** — toggle selection on multiple tasks then apply actions to all selected tasks at once
 - **Custom commands** — define key-bound commands that run in the selected task's working directory (e.g., launch lazygit, an editor, or shell)
@@ -62,6 +62,20 @@ Pui is configured via a TOML file located at the platform-specific config direct
 lazygit = { key = "g", cmd = ["lazygit"] }
 editor = { key = "ctrl+e", cmd = ["nvim", "."] }
 shell = { key = "alt+s", cmd = ["sh", "-c", "$SHELL"] }
+```
+
+### Columns
+
+`columns` sets which task table columns are shown, and in what order. The default is:
+
+```toml
+columns = ["id", "path", "command", "end", "duration", "status"]
+```
+
+Also available: `group` (the pueue group), `label` and `priority`. For example, to see which group each task is queued in, and in what order it will run:
+
+```toml
+columns = ["id", "group", "priority", "label", "path", "duration", "status"]
 ```
 
 ### Custom Commands

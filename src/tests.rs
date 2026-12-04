@@ -10,7 +10,7 @@ use std::path::PathBuf;
 
 use crate::LogState;
 use crate::SortField;
-use crate::config::Config;
+use crate::config::{Column, Config};
 use crate::pueue_client::PueueClientOps;
 use crate::ui;
 use pueue_lib::message::TaskToRestart;
@@ -200,6 +200,7 @@ async fn test_ui_snapshot() -> Result<()> {
             help_scroll_offset: 0,
             custom_commands: &BTreeMap::new(),
             config_path: None,
+            columns: &Column::default_columns(),
         };
         ui::draw(f, &mut ui_state);
     })?;
@@ -209,6 +210,145 @@ async fn test_ui_snapshot() -> Result<()> {
     insta::assert_snapshot!(ui);
 
     Ok(())
+}
+
+/// A build-queue-like state: several lanes (groups), labels and priorities.
+fn queue_state() -> State {
+    let mut state = State::default();
+    let now = Local.timestamp_opt(1767225600, 0).unwrap();
+    let task =
+        |id: usize, group: &str, label: Option<&str>, priority: i32, status: TaskStatus| Task {
+            id,
+            created_at: now,
+            original_command: "xcodebuild test".to_string(),
+            command: "xcodebuild test -scheme App".to_string(),
+            path: PathBuf::from(format!("/work/app-wt{id}")),
+            envs: HashMap::new(),
+            group: group.to_string(),
+            dependencies: vec![],
+            priority,
+            label: label.map(str::to_string),
+            status,
+        };
+    let tasks = [
+        task(
+            0,
+            "xcode",
+            Some("app-wt0 · ios:test"),
+            0,
+            TaskStatus::Running {
+                enqueued_at: now,
+                start: now,
+            },
+        ),
+        task(
+            1,
+            "xcode",
+            Some("app-wt1 · ios:build"),
+            5,
+            TaskStatus::Queued { enqueued_at: now },
+        ),
+        task(
+            2,
+            "device-A8921915-D906-5B15-A89A-3793B530D96A",
+            Some("app-wt2 · device:install"),
+            0,
+            TaskStatus::Queued { enqueued_at: now },
+        ),
+        task(
+            3,
+            "xcode",
+            Some("held: behind app-wt1 · app-wt3 · ios:test"),
+            0,
+            TaskStatus::Stashed { enqueue_at: None },
+        ),
+        task(
+            4,
+            "research",
+            None,
+            -1,
+            TaskStatus::Done {
+                enqueued_at: now,
+                start: now,
+                end: now,
+                result: TaskResult::Success,
+            },
+        ),
+    ];
+    for t in tasks {
+        state.tasks.insert(t.id, t);
+    }
+    state
+}
+
+#[tokio::test]
+async fn test_ui_snapshot_queue_columns() -> Result<()> {
+    unsafe {
+        std::env::set_var("TZ", "UTC");
+    }
+    let state = queue_state();
+    let task_ids: Vec<usize> = state.tasks.keys().cloned().collect();
+    let mut terminal = Terminal::new(TestBackend::new(170, 16))?;
+    let jiff_now = jiff::Timestamp::from_second(1767225600).unwrap();
+    let mut table_state = TableState::default();
+    table_state.select(Some(0));
+    let columns = [
+        Column::Id,
+        Column::Group,
+        Column::Priority,
+        Column::Label,
+        Column::Path,
+        Column::Command,
+        Column::Duration,
+        Column::Status,
+    ];
+
+    terminal.draw(|f| {
+        let mut ui_state = ui::UiState {
+            state: &Some(state),
+            table_state: &mut table_state,
+            task_ids: &task_ids,
+            now: jiff_now,
+            show_details: false,
+            filter_text: "",
+            input_mode: false,
+            sort_mode: false,
+            sort_field: SortField::default(),
+            log_view: None,
+            connection_error: None,
+            error_modal: None,
+            selected_task_ids: &HashSet::new(),
+            help_mode: false,
+            help_scroll_offset: 0,
+            custom_commands: &BTreeMap::new(),
+            config_path: None,
+            columns: &columns,
+        };
+        ui::draw(f, &mut ui_state);
+    })?;
+
+    insta::assert_snapshot!(buffer_contents(terminal.backend().buffer()));
+    Ok(())
+}
+
+#[test]
+fn test_filter_matches_shown_optional_columns_only() {
+    // format_task reads the system time zone; pin it like the snapshot tests do
+    unsafe {
+        std::env::set_var("TZ", "UTC");
+    }
+    let state = queue_state();
+    let now = jiff::Timestamp::from_second(1767225600).unwrap();
+    let held = ui::format_task(3, &state.tasks[&3], &now);
+    let with_label = [Column::Id, Column::Label];
+
+    assert!(held.matches_filter("behind", &with_label));
+    assert!(!held.matches_filter("behind", &Column::default_columns()));
+    let device = ui::format_task(2, &state.tasks[&2], &now);
+    assert!(device.matches_filter("a8921915", &[Column::Group]));
+    assert!(!device.matches_filter("a8921915", &Column::default_columns()));
+    // Upstream fields still match without the optional columns
+    assert!(held.matches_filter("stashed", &Column::default_columns()));
 }
 
 #[tokio::test]
@@ -244,6 +384,7 @@ async fn test_ui_snapshot_with_details() -> Result<()> {
             help_scroll_offset: 0,
             custom_commands: &BTreeMap::new(),
             config_path: None,
+            columns: &Column::default_columns(),
         };
         ui::draw(f, &mut ui_state);
     })?;
@@ -311,6 +452,7 @@ async fn test_ui_snapshot_with_scrollbar() -> Result<()> {
             help_scroll_offset: 0,
             custom_commands: &BTreeMap::new(),
             config_path: None,
+            columns: &Column::default_columns(),
         };
         ui::draw(f, &mut ui_state);
     })?;
@@ -332,7 +474,9 @@ async fn test_ui_snapshot_filter_active() -> Result<()> {
     let task_ids: Vec<usize> = state
         .tasks
         .iter()
-        .filter(|(id, task)| ui::format_task(**id, task, &jiff_now).matches_filter("1"))
+        .filter(|(id, task)| {
+            ui::format_task(**id, task, &jiff_now).matches_filter("1", &Column::default_columns())
+        })
         .map(|(id, _)| *id)
         .collect();
 
@@ -356,6 +500,7 @@ async fn test_ui_snapshot_filter_active() -> Result<()> {
             help_scroll_offset: 0,
             custom_commands: &BTreeMap::new(),
             config_path: None,
+            columns: &Column::default_columns(),
         };
         ui::draw(f, &mut ui_state);
     })?;
@@ -397,6 +542,7 @@ async fn test_ui_snapshot_remove_task() -> Result<()> {
             help_scroll_offset: 0,
             custom_commands: &BTreeMap::new(),
             config_path: None,
+            columns: &Column::default_columns(),
         };
         ui::draw(f, &mut ui_state);
     })?;
@@ -441,6 +587,7 @@ async fn test_ui_snapshot_log_view() -> Result<()> {
             help_scroll_offset: 0,
             custom_commands: &BTreeMap::new(),
             config_path: None,
+            columns: &Column::default_columns(),
         };
         ui::draw(f, &mut ui_state);
     })?;
@@ -505,6 +652,7 @@ async fn test_ui_snapshot_log_view_end_key() -> Result<()> {
             help_scroll_offset: 0,
             custom_commands: &BTreeMap::new(),
             config_path: None,
+            columns: &Column::default_columns(),
         };
         ui::draw(f, &mut ui_state);
     })?;
@@ -583,6 +731,7 @@ async fn test_ui_snapshot_log_view_end_key_then_down() -> Result<()> {
             help_scroll_offset: 0,
             custom_commands: &BTreeMap::new(),
             config_path: None,
+            columns: &Column::default_columns(),
         };
         ui::draw(f, &mut ui_state);
     })?;
@@ -953,6 +1102,7 @@ async fn test_ui_snapshot_multiselect() -> Result<()> {
             help_scroll_offset: 0,
             custom_commands: &BTreeMap::new(),
             config_path: None,
+            columns: &Column::default_columns(),
         };
         ui::draw(f, &mut ui_state);
     })?;
@@ -1258,6 +1408,7 @@ async fn test_ui_snapshot_help_mode() -> Result<()> {
             help_scroll_offset: 0,
             custom_commands: &custom_commands,
             config_path: Some(std::path::Path::new("/home/user/.config/pui/config.toml")),
+            columns: &Column::default_columns(),
         };
         ui::draw(f, &mut ui_state);
     })?;
@@ -1328,6 +1479,7 @@ async fn test_ui_snapshot_help_mode_scrolled_bottom() -> Result<()> {
             help_scroll_offset: max_offset,
             custom_commands: &custom_commands,
             config_path: Some(std::path::Path::new("/home/user/.config/pui/config.toml")),
+            columns: &Column::default_columns(),
         };
         ui::draw(f, &mut ui_state);
     })?;

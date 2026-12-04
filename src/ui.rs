@@ -1,5 +1,5 @@
 use crate::SortField;
-use crate::config::CustomCommand;
+use crate::config::{Column, CustomCommand};
 use pueue_lib::state::State;
 use pueue_lib::task::{Task, TaskResult, TaskStatus};
 use ratatui::{
@@ -44,19 +44,86 @@ pub struct FormattedTask<'a> {
     pub full_path: String,
     pub group: &'a str,
     pub label: Option<&'a str>,
+    pub priority: String,
 }
 
 impl<'a> FormattedTask<'a> {
-    pub fn matches_filter(&self, filter: &str) -> bool {
+    /// Match against id, status, command and path, plus any optional column that is shown
+    pub fn matches_filter(&self, filter: &str, columns: &[Column]) -> bool {
         if filter.is_empty() {
             return true;
         }
         let filter = filter.to_lowercase();
-        self.id.to_lowercase().contains(&filter)
+        let shown_matches = columns.iter().any(|column| match column {
+            Column::Group => self.group.to_lowercase().contains(&filter),
+            Column::Label => self
+                .label
+                .is_some_and(|label| label.to_lowercase().contains(&filter)),
+            Column::Priority => self.priority.contains(&filter),
+            _ => false,
+        });
+        shown_matches
+            || self.id.to_lowercase().contains(&filter)
             || self.status.to_lowercase().contains(&filter)
             || self.command.to_lowercase().contains(&filter)
             || self.path.to_lowercase().contains(&filter)
     }
+
+    /// The text shown for this task in the given column
+    pub fn cell(&self, column: Column) -> String {
+        match column {
+            Column::Id => self.id.clone(),
+            Column::Path => self.path.clone(),
+            Column::Command => self.command.clone(),
+            Column::End => self.end.clone(),
+            Column::Duration => self.duration.clone(),
+            Column::Status => self.status.clone(),
+            Column::Group => self.group.to_string(),
+            Column::Label => self.label.unwrap_or("").to_string(),
+            Column::Priority => self.priority.clone(),
+        }
+    }
+}
+
+pub fn column_header(column: Column) -> &'static str {
+    match column {
+        Column::Id => "Id",
+        Column::Path => "Path suffix",
+        Column::Command => "Command",
+        Column::End => "End",
+        Column::Duration => "Duration",
+        Column::Status => "Status",
+        Column::Group => "Group",
+        Column::Label => "Label",
+        Column::Priority => "Prio",
+    }
+}
+
+/// Share of the flexible width for columns that grow with the terminal; `None` for fixed columns
+fn flex_weight(column: Column) -> Option<u16> {
+    match column {
+        Column::Path | Column::Command => Some(1),
+        Column::Label => Some(2),
+        _ => None,
+    }
+}
+
+/// Width constraints for the selection marker followed by `columns`.
+/// Flexible columns share the width left by the fixed ones, by weight.
+pub fn column_widths(columns: &[Column]) -> Vec<Constraint> {
+    std::iter::once(Constraint::Length(1)) // Select indicator
+        .chain(columns.iter().map(|column| match flex_weight(*column) {
+            Some(weight) => Constraint::Fill(weight),
+            None => Constraint::Length(match column {
+                Column::Id => 4,
+                Column::End | Column::Duration => 10,
+                Column::Status => 12,
+                Column::Group => 18,
+                Column::Priority => 4,
+                _ => unreachable!("flexible columns are handled above"),
+            }),
+        }))
+        .collect()
 }
 
 pub fn format_task<'a>(id: usize, task: &'a Task, now: &jiff::Timestamp) -> FormattedTask<'a> {
@@ -118,6 +185,7 @@ pub fn format_task<'a>(id: usize, task: &'a Task, now: &jiff::Timestamp) -> Form
         full_path: task.path.to_string_lossy().into_owned(),
         group: &task.group,
         label: task.label.as_deref(),
+        priority: task.priority.to_string(),
     }
 }
 
@@ -160,6 +228,7 @@ pub struct UiState<'a> {
     pub help_scroll_offset: u16,
     pub custom_commands: &'a BTreeMap<String, CustomCommand>,
     pub config_path: Option<&'a std::path::Path>,
+    pub columns: &'a [Column],
 }
 
 pub fn build_help_text(
@@ -294,43 +363,24 @@ pub fn draw(f: &mut Frame, ui_state: &mut UiState) {
                     " "
                 };
 
-                Row::new(vec![
-                    Cell::from(indicator),
-                    Cell::from(ft.id),
-                    Cell::from(ft.path),
-                    Cell::from(ft.command),
-                    Cell::from(ft.end),
-                    Cell::from(ft.duration),
-                    Cell::from(ft.status),
-                ])
+                Row::new(
+                    std::iter::once(Cell::from(indicator))
+                        .chain(ui_state.columns.iter().map(|c| Cell::from(ft.cell(*c)))),
+                )
                 .style(style)
             })
             .collect();
 
-        let header = Row::new(vec![
-            " ",
-            "Id",
-            "Path suffix",
-            "Command",
-            "End",
-            "Duration",
-            "Status",
-        ])
+        let header = Row::new(
+            std::iter::once(" ").chain(ui_state.columns.iter().map(|c| column_header(*c))),
+        )
         .style(
             Style::default()
                 .add_modifier(Modifier::BOLD)
                 .fg(Color::Cyan),
         );
 
-        let widths = [
-            Constraint::Length(1),      // Select indicator
-            Constraint::Length(4),      // Id
-            Constraint::Percentage(50), // Path
-            Constraint::Percentage(50), // Command
-            Constraint::Length(10),     // End
-            Constraint::Length(10),     // Duration
-            Constraint::Length(12),     // Status
-        ];
+        let widths = column_widths(ui_state.columns);
 
         let task_table = Table::new(rows, widths)
             .header(header)
