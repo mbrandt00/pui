@@ -189,6 +189,28 @@ pub fn format_task<'a>(id: usize, task: &'a Task, now: &jiff::Timestamp) -> Form
     }
 }
 
+/// Label prefix of tasks stashed until another worktree's jobs are done
+pub const HELD_LABEL_PREFIX: &str = "held:";
+
+/// Row colour for a task, from its displayed status and label
+pub fn row_style(status: &str, label: Option<&str>) -> Style {
+    let color = if status == "Running" || status == "Success" {
+        Color::Green
+    } else if status.starts_with("Failed") || status == "Errored" || status == "Killed" {
+        Color::Red
+    } else if status == "Queued" {
+        Color::Yellow
+    } else if status == "Paused" {
+        Color::Blue
+    } else if status == "Stashed" && label.is_some_and(|l| l.starts_with(HELD_LABEL_PREFIX)) {
+        // Held back, but will be released: set apart from plain stashed tasks
+        Color::Magenta
+    } else {
+        Color::DarkGray
+    };
+    Style::default().fg(color)
+}
+
 /// helper function to create a centered rect using up certain percentage of the available rect `r`
 pub(crate) fn centered_rect(percent_x: u16, percent_y: u16, r: Rect) -> Rect {
     let popup_layout = Layout::default()
@@ -341,20 +363,7 @@ pub fn draw(f: &mut Frame, ui_state: &mut UiState) {
             .filter_map(|id| s.tasks.get(id).map(|task| (*id, task)))
             .map(|(id, task)| {
                 let ft = format_task(id, task, &ui_state.now);
-                let style = if ft.status == "Running" || ft.status == "Success" {
-                    Style::default().fg(Color::Green)
-                } else if ft.status.starts_with("Failed")
-                    || ft.status == "Errored"
-                    || ft.status == "Killed"
-                {
-                    Style::default().fg(Color::Red)
-                } else if ft.status == "Queued" {
-                    Style::default().fg(Color::Yellow)
-                } else if ft.status == "Paused" {
-                    Style::default().fg(Color::Blue)
-                } else {
-                    Style::default().fg(Color::DarkGray)
-                };
+                let style = row_style(&ft.status, ft.label);
 
                 // Selection indicator: * for selected, empty for unselected
                 let indicator = if ui_state.selected_task_ids.contains(&id) {

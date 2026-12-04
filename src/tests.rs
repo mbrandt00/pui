@@ -354,8 +354,10 @@ async fn test_sort_by_group_priority_and_label() {
     use crate::App;
 
     let state = queue_state();
-    let mut config = Config::default();
-    config.columns = QUEUE_COLUMNS.to_vec();
+    let config = Config {
+        columns: QUEUE_COLUMNS.to_vec(),
+        ..Config::default()
+    };
     let mut app = App::new(
         MockPueueClient {
             state: state.clone(),
@@ -375,6 +377,26 @@ async fn test_sort_by_group_priority_and_label() {
     // Unlabelled first, then by label
     app.sort_field = SortField::Label;
     assert_eq!(app.get_filtered_task_ids(), vec![4, 0, 1, 2, 3]);
+}
+
+#[test]
+fn test_row_style_held_stashed_task_has_its_own_colour() {
+    use ratatui::style::Color;
+
+    let fg = |status, label| ui::row_style(status, label).fg;
+    let held = Some("held: behind app-wt1 · app-wt3 · ios:test");
+
+    assert_eq!(fg("Stashed", held), Some(Color::Magenta));
+    // Plain stashed, queued and other statuses keep their colours
+    assert_eq!(fg("Stashed", None), Some(Color::DarkGray));
+    assert_eq!(
+        fg("Stashed", Some("app-wt3 · ios:test")),
+        Some(Color::DarkGray)
+    );
+    assert_eq!(fg("Queued", held), Some(Color::Yellow));
+    assert_eq!(fg("Running", held), Some(Color::Green));
+    assert_eq!(fg("Failed (1)", None), Some(Color::Red));
+    assert_eq!(fg("Paused", None), Some(Color::Blue));
 }
 
 #[test]
