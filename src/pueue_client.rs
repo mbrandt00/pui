@@ -24,11 +24,17 @@ pub(crate) trait PueueClientOps: Sized + 'static {
     async fn receive_stream_chunk(&mut self) -> Result<Option<String>>;
     /// Reconnect to the pueue daemon.
     async fn reconnect(&mut self) -> Result<()>;
+    /// Last line a task has written to its log, if it can be read.
+    fn last_output_line(&self, _id: usize) -> Option<String> {
+        None
+    }
 }
 
 #[derive(Debug)]
 pub struct PueueClient {
     client: Client,
+    /// Pueue's directory, which holds the task logs
+    pueue_dir: std::path::PathBuf,
 }
 
 impl PueueClient {
@@ -37,6 +43,7 @@ impl PueueClient {
         let secret = read_shared_secret(&settings.shared.shared_secret_path())
             .map_err(|e| anyhow!("Failed to read shared secret: {:?}", e))?;
 
+        let pueue_dir = settings.shared.pueue_directory();
         let connection_settings: ConnectionSettings = settings
             .shared
             .try_into()
@@ -46,13 +53,17 @@ impl PueueClient {
             .await
             .map_err(|e| anyhow!("{:?}", e))?;
 
-        Ok(Self { client })
+        Ok(Self { client, pueue_dir })
     }
 }
 
 impl PueueClientOps for PueueClient {
     fn new(&self) -> impl Future<Output = Result<Self>> + 'static {
         PueueClient::new()
+    }
+
+    fn last_output_line(&self, id: usize) -> Option<String> {
+        crate::queue::read_last_output_line(&pueue_lib::log::get_log_path(id, &self.pueue_dir))
     }
 
     async fn get_state(&mut self) -> Result<State> {

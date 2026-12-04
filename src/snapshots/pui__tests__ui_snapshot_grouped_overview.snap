@@ -1,0 +1,29 @@
+---
+source: src/tests.rs
+expression: "render_overview(&state, true, 150, 26, &mut table_state, None)?"
+---
+                                                                                                                                                      
+ ┌ Pui - Pueue TUI ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐ 
+ │r: Run | p: Pause | x: Kill | Enter: Logs | Backspace: Remove | Space: Select | ?: Help                                                           │ 
+ └──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘ 
+ ┌ Tasks ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐ 
+ │     Id   State            Time     Prio Label                                                                 Command                            │ 
+ │research  (1 parallel, paused)                                                                                                                    │ 
+ │>>   20   paused           1h 1m    0    retrain                                                               xcodebuild test -scheme App        │ 
+ │     21   held             10m 0s   0                                                                          xcodebuild test -scheme App        │ 
+ │sim-main  (1 parallel, running)                                                                                                                   │ 
+ │     30   building         20s      0    app-wt6 · ui:test                                                     xcodebuild test -scheme App        │ 
+ │     └ Test Case '-[UITests testLaunch]' passed (4.2 seconds)                                                                                     │ 
+ │xcode  (1 parallel, running)                                                                                                                      │ 
+ │     10   building         2m 5s    0    app-wt0 · ios:test                                                    xcodebuild test -scheme App        │ 
+ │     └ Compiling DayCardView.swift                                                                                                                │ 
+ │     12   queued #1        30s      5    app-wt2 · ios:test                                                    xcodebuild test -scheme App        │ 
+ │     11   queued #2        1m 0s    0    app-wt1 · ios:build                                                   xcodebuild test -scheme App        │ 
+ │     13   held: app-wt0    10m 0s   0    held: behind app-wt0 · app-wt3 · ios:test                             xcodebuild test -scheme App        │ 
+ │     14   ok               1m 40s   0    app-wt4 · ios:build                                                   xcodebuild test -scheme App        │ 
+ │     15   failed           10s      0    app-wt5 · ios:test                                                    xcodebuild test -scheme App        │ 
+ │                                                                                                                                                  │ 
+ └──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘ 
+ ┌──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐ 
+ │Connected to Pueue daemon                                                                                                                         │ 
+ └──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘

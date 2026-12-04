@@ -1,6 +1,7 @@
 use crate::SortField;
 use crate::config::{Column, CustomCommand};
-use pueue_lib::state::State;
+use crate::queue;
+use pueue_lib::state::{GroupStatus, State};
 use pueue_lib::task::{Task, TaskResult, TaskStatus};
 use ratatui::{
     Frame,
@@ -12,7 +13,7 @@ use ratatui::{
         ScrollbarState, Table, TableState, Wrap,
     },
 };
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 
 pub fn status_display(status: &TaskStatus) -> String {
@@ -45,6 +46,9 @@ pub struct FormattedTask<'a> {
     pub group: &'a str,
     pub label: Option<&'a str>,
     pub priority: String,
+    /// Readable state (see `queue::state_text`); queue position is filled in by the caller
+    pub state: String,
+    pub time: String,
 }
 
 impl<'a> FormattedTask<'a> {
@@ -60,6 +64,7 @@ impl<'a> FormattedTask<'a> {
                 .label
                 .is_some_and(|label| label.to_lowercase().contains(&filter)),
             Column::Priority => self.priority.contains(&filter),
+            Column::State => self.state.contains(&filter),
             _ => false,
         });
         shown_matches
@@ -81,6 +86,8 @@ impl<'a> FormattedTask<'a> {
             Column::Group => self.group.to_string(),
             Column::Label => self.label.unwrap_or("").to_string(),
             Column::Priority => self.priority.clone(),
+            Column::State => self.state.clone(),
+            Column::Time => self.time.clone(),
         }
     }
 }
@@ -96,6 +103,8 @@ pub fn column_header(column: Column) -> &'static str {
         Column::Group => "Group",
         Column::Label => "Label",
         Column::Priority => "Prio",
+        Column::State => "State",
+        Column::Time => "Time",
     }
 }
 
@@ -120,10 +129,24 @@ pub fn column_widths(columns: &[Column]) -> Vec<Constraint> {
                 Column::Status => 12,
                 Column::Group => 18,
                 Column::Priority => 4,
+                Column::State => 16,
+                Column::Time => 8,
                 _ => unreachable!("flexible columns are handled above"),
             }),
         }))
         .collect()
+}
+
+/// Format seconds as "42s", "3m 7s" or "2h 5m"
+pub fn format_secs(secs: i64) -> String {
+    let secs = secs.max(0);
+    if secs < 60 {
+        format!("{}s", secs)
+    } else if secs < 3600 {
+        format!("{}m {}s", secs / 60, secs % 60)
+    } else {
+        format!("{}h {}m", secs / 3600, (secs % 3600) / 60)
+    }
 }
 
 pub fn format_task<'a>(id: usize, task: &'a Task, now: &jiff::Timestamp) -> FormattedTask<'a> {
@@ -133,19 +156,7 @@ pub fn format_task<'a>(id: usize, task: &'a Task, now: &jiff::Timestamp) -> Form
         let end_ts = end
             .map(|e| jiff::Timestamp::from_second(e.timestamp()).unwrap())
             .unwrap_or_else(|| *now);
-        let duration = end_ts.duration_since(start_ts);
-
-        if duration.as_secs() < 60 {
-            format!("{}s", duration.as_secs())
-        } else if duration.as_secs() < 3600 {
-            format!("{}m {}s", duration.as_secs() / 60, duration.as_secs() % 60)
-        } else {
-            format!(
-                "{}h {}m",
-                duration.as_secs() / 3600,
-                (duration.as_secs() % 3600) / 60
-            )
-        }
+        format_secs(end_ts.duration_since(start_ts).as_secs())
     } else {
         "-".to_string()
     };
@@ -186,6 +197,10 @@ pub fn format_task<'a>(id: usize, task: &'a Task, now: &jiff::Timestamp) -> Form
         group: &task.group,
         label: task.label.as_deref(),
         priority: task.priority.to_string(),
+        state: queue::state_text(&task.status, task.label.as_deref(), None),
+        time: queue::time_secs(task, now)
+            .map(|secs| format_secs(secs))
+            .unwrap_or_else(|| "-".to_string()),
     }
 }
 
@@ -209,6 +224,32 @@ pub fn row_style(status: &str, label: Option<&str>) -> Style {
         Color::DarkGray
     };
     Style::default().fg(color)
+}
+
+/// A line of the task table: a group header (grouped view) or a task
+enum DisplayRow {
+    Header(String),
+    Task(usize),
+}
+
+/// Group section header: "xcode  (1 parallel, running)", yellow when the group is paused
+fn group_header(state: &State, group: &str) -> Line<'static> {
+    let (text, color) = match state.groups.get(group) {
+        Some(g) => {
+            let status = format!("{:?}", g.status).to_lowercase();
+            let color = if g.status == GroupStatus::Running {
+                Color::White
+            } else {
+                Color::Yellow
+            };
+            (
+                format!("{group}  ({} parallel, {status})", g.parallel_tasks),
+                color,
+            )
+        }
+        None => (group.to_string(), Color::White),
+    };
+    Line::from(text).style(Style::default().fg(color).add_modifier(Modifier::BOLD))
 }
 
 /// helper function to create a centered rect using up certain percentage of the available rect `r`
@@ -251,6 +292,10 @@ pub struct UiState<'a> {
     pub custom_commands: &'a BTreeMap<String, CustomCommand>,
     pub config_path: Option<&'a std::path::Path>,
     pub columns: &'a [Column],
+    /// Show a section per pueue group
+    pub grouped: bool,
+    /// Last output line of running tasks, shown dimmed under their row
+    pub last_lines: &'a HashMap<usize, String>,
 }
 
 pub fn build_help_text(
@@ -357,16 +402,63 @@ pub fn draw(f: &mut Frame, ui_state: &mut UiState) {
     let table_area = chunks[1];
 
     if let Some(s) = &ui_state.state {
-        let rows: Vec<Row> = ui_state
-            .task_ids
+        // The group column is redundant when tasks are already sectioned by group
+        let columns: Vec<Column> = ui_state
+            .columns
             .iter()
-            .filter_map(|id| s.tasks.get(id).map(|task| (*id, task)))
-            .map(|(id, task)| {
-                let ft = format_task(id, task, &ui_state.now);
+            .copied()
+            .filter(|c| !(ui_state.grouped && *c == Column::Group))
+            .collect();
+        let positions = queue::queue_positions(s);
+
+        // Display rows: a header before each group's tasks (grouped view), then the tasks.
+        // task_ids is already ordered by group in the grouped view.
+        let mut display: Vec<DisplayRow> = Vec::new();
+        for id in ui_state.task_ids {
+            let Some(task) = s.tasks.get(id) else {
+                continue;
+            };
+            let new_group = match display.iter().rev().find_map(|row| match row {
+                DisplayRow::Task(prev) => s.tasks.get(prev).map(|t| t.group.as_str()),
+                DisplayRow::Header(_) => None,
+            }) {
+                Some(prev_group) => prev_group != task.group,
+                None => true,
+            };
+            if ui_state.grouped && new_group {
+                display.push(DisplayRow::Header(task.group.clone()));
+            }
+            display.push(DisplayRow::Task(*id));
+        }
+        let last_line = |id: &usize| -> Option<&String> {
+            s.tasks
+                .get(id)
+                .filter(|t| matches!(t.status, TaskStatus::Running { .. }))
+                .and(ui_state.last_lines.get(id))
+        };
+        let heights: Vec<u16> = display
+            .iter()
+            .map(|row| match row {
+                DisplayRow::Task(id) if last_line(id).is_some() => 2,
+                _ => 1,
+            })
+            .collect();
+
+        let rows: Vec<Row> = display
+            .iter()
+            .zip(&heights)
+            .map(|(row, height)| {
+                let DisplayRow::Task(id) = row else {
+                    // Group headers are drawn over this empty row after the table
+                    return Row::new(Vec::<Cell>::new());
+                };
+                let task = &s.tasks[id];
+                let mut ft = format_task(*id, task, &ui_state.now);
+                ft.state = queue::state_text(&task.status, ft.label, positions.get(id).copied());
                 let style = row_style(&ft.status, ft.label);
 
                 // Selection indicator: * for selected, empty for unselected
-                let indicator = if ui_state.selected_task_ids.contains(&id) {
+                let indicator = if ui_state.selected_task_ids.contains(id) {
                     "*"
                 } else {
                     " "
@@ -374,22 +466,21 @@ pub fn draw(f: &mut Frame, ui_state: &mut UiState) {
 
                 Row::new(
                     std::iter::once(Cell::from(indicator))
-                        .chain(ui_state.columns.iter().map(|c| Cell::from(ft.cell(*c)))),
+                        .chain(columns.iter().map(|c| Cell::from(ft.cell(*c)))),
                 )
+                .height(*height)
                 .style(style)
             })
             .collect();
 
-        let header = Row::new(
-            std::iter::once(" ").chain(ui_state.columns.iter().map(|c| column_header(*c))),
-        )
-        .style(
-            Style::default()
-                .add_modifier(Modifier::BOLD)
-                .fg(Color::Cyan),
-        );
+        let header =
+            Row::new(std::iter::once(" ").chain(columns.iter().map(|c| column_header(*c)))).style(
+                Style::default()
+                    .add_modifier(Modifier::BOLD)
+                    .fg(Color::Cyan),
+            );
 
-        let widths = column_widths(ui_state.columns);
+        let widths = column_widths(&columns);
 
         let task_table = Table::new(rows, widths)
             .header(header)
@@ -401,17 +492,76 @@ pub fn draw(f: &mut Frame, ui_state: &mut UiState) {
             )
             .highlight_symbol(">> ");
 
+        // The table selects display rows; the app selects tasks. Map, render, map back.
+        let selected_task_row = ui_state.table_state.selected();
+        let selected_display_row = selected_task_row
+            .and_then(|i| ui_state.task_ids.get(i))
+            .and_then(|id| {
+                display
+                    .iter()
+                    .position(|row| matches!(row, DisplayRow::Task(t) if t == id))
+            });
+        ui_state.table_state.select(selected_display_row);
+        // Keep the selected task's group header in view when scrolling up to it
+        if let Some(row) = selected_display_row
+            && row > 0
+            && matches!(display[row - 1], DisplayRow::Header(_))
+            && ui_state.table_state.offset() >= row
+        {
+            *ui_state.table_state.offset_mut() = row - 1;
+        }
+
         f.render_stateful_widget(task_table, table_area, ui_state.table_state);
+
+        // Draw group headers and last output lines over their reserved lines
+        let inner = table_area.inner(Margin {
+            vertical: 1,
+            horizontal: 1,
+        });
+        let bottom = inner.y + inner.height;
+        let mut y = inner.y + 1; // below the column header
+        for (row, height) in display
+            .iter()
+            .zip(&heights)
+            .skip(ui_state.table_state.offset())
+        {
+            if y + height > bottom {
+                break;
+            }
+            match row {
+                DisplayRow::Header(group) => {
+                    let line = group_header(s, group);
+                    f.render_widget(Paragraph::new(line), Rect::new(inner.x, y, inner.width, 1));
+                }
+                DisplayRow::Task(id) => {
+                    if let Some(text) = last_line(id) {
+                        const INDENT: u16 = 5;
+                        let area = Rect::new(
+                            inner.x + INDENT,
+                            y + 1,
+                            inner.width.saturating_sub(INDENT),
+                            1,
+                        );
+                        let line = Line::from(format!("└ {text}"))
+                            .style(Style::default().fg(Color::DarkGray));
+                        f.render_widget(Paragraph::new(line), area);
+                    }
+                }
+            }
+            y += height;
+        }
+        ui_state.table_state.select(selected_task_row);
 
         // Calculate visible rows: height - 2 (top/bottom borders) - 1 (header)
         let visible_rows = table_area.height.saturating_sub(3) as usize;
-        if ui_state.task_ids.len() > visible_rows {
+        let content_lines: usize = heights.iter().map(|h| *h as usize).sum();
+        if content_lines > visible_rows {
             let scrollbar = Scrollbar::new(ScrollbarOrientation::VerticalRight)
                 .begin_symbol(Some("↑"))
                 .end_symbol(Some("↓"));
-            let mut scrollbar_state = ScrollbarState::new(ui_state.task_ids.len())
+            let mut scrollbar_state = ScrollbarState::new(display.len())
                 .viewport_content_length(visible_rows)
-                .position(ui_state.table_state.selected().unwrap_or(0));
+                .position(selected_display_row.unwrap_or(0));
 
             f.render_stateful_widget(scrollbar, table_area, &mut scrollbar_state);
         }

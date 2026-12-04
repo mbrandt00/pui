@@ -201,6 +201,8 @@ async fn test_ui_snapshot() -> Result<()> {
             custom_commands: &BTreeMap::new(),
             config_path: None,
             columns: &Column::default_columns(),
+            grouped: false,
+            last_lines: &HashMap::new(),
         };
         ui::draw(f, &mut ui_state);
     })?;
@@ -325,6 +327,8 @@ fn render_queue(sort_mode: bool, sort_field: SortField) -> Result<String> {
             custom_commands: &BTreeMap::new(),
             config_path: None,
             columns: &QUEUE_COLUMNS,
+            grouped: false,
+            last_lines: &HashMap::new(),
         };
         ui::draw(f, &mut ui_state);
     })?;
@@ -450,6 +454,8 @@ async fn test_ui_snapshot_with_details() -> Result<()> {
             custom_commands: &BTreeMap::new(),
             config_path: None,
             columns: &Column::default_columns(),
+            grouped: false,
+            last_lines: &HashMap::new(),
         };
         ui::draw(f, &mut ui_state);
     })?;
@@ -518,6 +524,8 @@ async fn test_ui_snapshot_with_scrollbar() -> Result<()> {
             custom_commands: &BTreeMap::new(),
             config_path: None,
             columns: &Column::default_columns(),
+            grouped: false,
+            last_lines: &HashMap::new(),
         };
         ui::draw(f, &mut ui_state);
     })?;
@@ -566,6 +574,8 @@ async fn test_ui_snapshot_filter_active() -> Result<()> {
             custom_commands: &BTreeMap::new(),
             config_path: None,
             columns: &Column::default_columns(),
+            grouped: false,
+            last_lines: &HashMap::new(),
         };
         ui::draw(f, &mut ui_state);
     })?;
@@ -608,6 +618,8 @@ async fn test_ui_snapshot_remove_task() -> Result<()> {
             custom_commands: &BTreeMap::new(),
             config_path: None,
             columns: &Column::default_columns(),
+            grouped: false,
+            last_lines: &HashMap::new(),
         };
         ui::draw(f, &mut ui_state);
     })?;
@@ -653,6 +665,8 @@ async fn test_ui_snapshot_log_view() -> Result<()> {
             custom_commands: &BTreeMap::new(),
             config_path: None,
             columns: &Column::default_columns(),
+            grouped: false,
+            last_lines: &HashMap::new(),
         };
         ui::draw(f, &mut ui_state);
     })?;
@@ -718,6 +732,8 @@ async fn test_ui_snapshot_log_view_end_key() -> Result<()> {
             custom_commands: &BTreeMap::new(),
             config_path: None,
             columns: &Column::default_columns(),
+            grouped: false,
+            last_lines: &HashMap::new(),
         };
         ui::draw(f, &mut ui_state);
     })?;
@@ -797,6 +813,8 @@ async fn test_ui_snapshot_log_view_end_key_then_down() -> Result<()> {
             custom_commands: &BTreeMap::new(),
             config_path: None,
             columns: &Column::default_columns(),
+            grouped: false,
+            last_lines: &HashMap::new(),
         };
         ui::draw(f, &mut ui_state);
     })?;
@@ -1168,6 +1186,8 @@ async fn test_ui_snapshot_multiselect() -> Result<()> {
             custom_commands: &BTreeMap::new(),
             config_path: None,
             columns: &Column::default_columns(),
+            grouped: false,
+            last_lines: &HashMap::new(),
         };
         ui::draw(f, &mut ui_state);
     })?;
@@ -1474,6 +1494,8 @@ async fn test_ui_snapshot_help_mode() -> Result<()> {
             custom_commands: &custom_commands,
             config_path: Some(std::path::Path::new("/home/user/.config/pui/config.toml")),
             columns: &Column::default_columns(),
+            grouped: false,
+            last_lines: &HashMap::new(),
         };
         ui::draw(f, &mut ui_state);
     })?;
@@ -1545,6 +1567,8 @@ async fn test_ui_snapshot_help_mode_scrolled_bottom() -> Result<()> {
             custom_commands: &custom_commands,
             config_path: Some(std::path::Path::new("/home/user/.config/pui/config.toml")),
             columns: &Column::default_columns(),
+            grouped: false,
+            last_lines: &HashMap::new(),
         };
         ui::draw(f, &mut ui_state);
     })?;
@@ -1736,5 +1760,403 @@ async fn test_startup_filter_acts_as_typed_filter() -> Result<()> {
     )
     .await?;
     assert_eq!(app.get_filtered_task_ids(), vec![0, 1, 2, 3, 4]);
+    Ok(())
+}
+
+// ---- Grouped overview: state text, ordering, grouping ----
+
+const NOW: i64 = 1767225600;
+
+/// Three groups (one paused), with distinct start/enqueue times so the time column says something
+fn overview_state() -> State {
+    use pueue_lib::state::{Group, GroupStatus};
+    unsafe {
+        std::env::set_var("TZ", "UTC");
+    }
+    let at = |ago: i64| Local.timestamp_opt(NOW - ago, 0).unwrap();
+    let task =
+        |id: usize, group: &str, label: Option<&str>, priority: i32, status: TaskStatus| Task {
+            id,
+            created_at: at(600),
+            original_command: "xcodebuild test".to_string(),
+            command: "xcodebuild test -scheme App".to_string(),
+            path: PathBuf::from(format!("/work/app-wt{id}")),
+            envs: HashMap::new(),
+            group: group.to_string(),
+            dependencies: vec![],
+            priority,
+            label: label.map(str::to_string),
+            status,
+        };
+    let mut state = State::default();
+    for (name, status) in [
+        ("xcode", GroupStatus::Running),
+        ("research", GroupStatus::Paused),
+        ("sim-main", GroupStatus::Running),
+    ] {
+        state.groups.insert(
+            name.to_string(),
+            Group {
+                status,
+                parallel_tasks: 1,
+            },
+        );
+    }
+    let tasks = [
+        task(
+            10,
+            "xcode",
+            Some("app-wt0 · ios:test"),
+            0,
+            TaskStatus::Running {
+                enqueued_at: at(300),
+                start: at(125),
+            },
+        ),
+        task(
+            11,
+            "xcode",
+            Some("app-wt1 · ios:build"),
+            0,
+            TaskStatus::Queued {
+                enqueued_at: at(60),
+            },
+        ),
+        task(
+            12,
+            "xcode",
+            Some("app-wt2 · ios:test"),
+            5,
+            TaskStatus::Queued {
+                enqueued_at: at(30),
+            },
+        ),
+        task(
+            13,
+            "xcode",
+            Some("held: behind app-wt0 · app-wt3 · ios:test"),
+            0,
+            TaskStatus::Stashed { enqueue_at: None },
+        ),
+        task(
+            14,
+            "xcode",
+            Some("app-wt4 · ios:build"),
+            0,
+            TaskStatus::Done {
+                enqueued_at: at(1000),
+                start: at(900),
+                end: at(800),
+                result: TaskResult::Success,
+            },
+        ),
+        task(
+            15,
+            "xcode",
+            Some("app-wt5 · ios:test"),
+            0,
+            TaskStatus::Done {
+                enqueued_at: at(1000),
+                start: at(700),
+                end: at(690),
+                result: TaskResult::Failed(65),
+            },
+        ),
+        task(
+            20,
+            "research",
+            Some("retrain"),
+            0,
+            TaskStatus::Paused {
+                enqueued_at: at(4000),
+                start: at(3700),
+            },
+        ),
+        task(
+            21,
+            "research",
+            None,
+            0,
+            TaskStatus::Stashed { enqueue_at: None },
+        ),
+        task(
+            30,
+            "sim-main",
+            Some("app-wt6 · ui:test"),
+            0,
+            TaskStatus::Running {
+                enqueued_at: at(40),
+                start: at(20),
+            },
+        ),
+    ];
+    for t in tasks {
+        state.tasks.insert(t.id, t);
+    }
+    state
+}
+
+const OVERVIEW_COLUMNS: [Column; 7] = [
+    Column::Id,
+    Column::Group,
+    Column::State,
+    Column::Time,
+    Column::Priority,
+    Column::Label,
+    Column::Command,
+];
+
+fn overview_order(state: &State, grouped: bool) -> Vec<usize> {
+    let mut ids: Vec<usize> = state.tasks.keys().copied().collect();
+    crate::queue::sort_task_ids(state, &mut ids, SortField::Id, grouped);
+    ids
+}
+
+fn overview_last_lines() -> HashMap<usize, String> {
+    HashMap::from([
+        (10, "Compiling DayCardView.swift".to_string()),
+        (
+            30,
+            "Test Case '-[UITests testLaunch]' passed (4.2 seconds)".to_string(),
+        ),
+        // Not running: never shown
+        (14, "** BUILD SUCCEEDED **".to_string()),
+    ])
+}
+
+/// Render the overview through ui::draw with the fixed `NOW`
+fn render_overview(
+    state: &State,
+    grouped: bool,
+    width: u16,
+    height: u16,
+    table_state: &mut TableState,
+    terminal: Option<&mut Terminal<TestBackend>>,
+) -> Result<String> {
+    let mut own_terminal;
+    let terminal = match terminal {
+        Some(t) => t,
+        None => {
+            own_terminal = Terminal::new(TestBackend::new(width, height))?;
+            &mut own_terminal
+        }
+    };
+    let task_ids = overview_order(state, grouped);
+    let last_lines = overview_last_lines();
+    terminal.draw(|f| {
+        let mut ui_state = ui::UiState {
+            state: &Some(state.clone()),
+            table_state,
+            task_ids: &task_ids,
+            now: jiff::Timestamp::from_second(NOW).unwrap(),
+            show_details: false,
+            filter_text: "",
+            input_mode: false,
+            sort_mode: false,
+            sort_field: SortField::Id,
+            log_view: None,
+            connection_error: None,
+            error_modal: None,
+            selected_task_ids: &HashSet::new(),
+            help_mode: false,
+            help_scroll_offset: 0,
+            custom_commands: &BTreeMap::new(),
+            config_path: None,
+            columns: &OVERVIEW_COLUMNS,
+            grouped,
+            last_lines: &last_lines,
+        };
+        ui::draw(f, &mut ui_state);
+    })?;
+    Ok(buffer_contents(terminal.backend().buffer()))
+}
+
+#[test]
+fn test_state_text() {
+    use crate::queue::state_text;
+    let now = Local.timestamp_opt(NOW, 0).unwrap();
+    let done = |result| TaskStatus::Done {
+        enqueued_at: now,
+        start: now,
+        end: now,
+        result,
+    };
+    let stashed = TaskStatus::Stashed { enqueue_at: None };
+
+    let running = TaskStatus::Running {
+        enqueued_at: now,
+        start: now,
+    };
+    assert_eq!(state_text(&running, None, None), "building");
+    let paused = TaskStatus::Paused {
+        enqueued_at: now,
+        start: now,
+    };
+    assert_eq!(state_text(&paused, None, None), "paused");
+    let queued = TaskStatus::Queued { enqueued_at: now };
+    assert_eq!(state_text(&queued, None, Some(3)), "queued #3");
+    assert_eq!(state_text(&stashed, None, None), "held");
+    assert_eq!(
+        state_text(&stashed, Some("app-wt3 · ios:test"), None),
+        "held"
+    );
+    assert_eq!(
+        state_text(
+            &stashed,
+            Some("held: behind app-wt0 · app-wt3 · ios:test"),
+            None
+        ),
+        "held: app-wt0"
+    );
+    assert_eq!(state_text(&done(TaskResult::Success), None, None), "ok");
+    assert_eq!(
+        state_text(&done(TaskResult::Failed(65)), None, None),
+        "failed"
+    );
+    assert_eq!(state_text(&done(TaskResult::Errored), None, None), "failed");
+    assert_eq!(state_text(&done(TaskResult::Killed), None, None), "killed");
+    let locked = TaskStatus::Locked {
+        previous_status: Box::new(stashed.clone()),
+    };
+    assert_eq!(state_text(&locked, None, None), "locked");
+}
+
+#[test]
+fn test_queue_positions_follow_run_order_per_group() {
+    let positions = crate::queue::queue_positions(&overview_state());
+    // Priority 5 runs before the older priority 0 task
+    assert_eq!(positions.get(&12), Some(&1));
+    assert_eq!(positions.get(&11), Some(&2));
+    assert_eq!(positions.len(), 2);
+}
+
+#[test]
+fn test_grouped_order_running_queued_held_done() {
+    let state = overview_state();
+    // Groups alphabetically; within each: running/paused, queued in run order, held, done
+    assert_eq!(
+        overview_order(&state, true),
+        vec![20, 21, 30, 10, 12, 11, 13, 14, 15]
+    );
+    // The flat table keeps sorting by id
+    assert_eq!(
+        overview_order(&state, false),
+        vec![10, 11, 12, 13, 14, 15, 20, 21, 30]
+    );
+}
+
+#[test]
+fn test_time_and_counts() {
+    use crate::queue::{Counts, counts, time_secs};
+    let state = overview_state();
+    let now = jiff::Timestamp::from_second(NOW).unwrap();
+    let time = |id| time_secs(&state.tasks[&id], &now);
+    assert_eq!(time(10), Some(125)); // runtime
+    assert_eq!(time(11), Some(60)); // wait so far
+    assert_eq!(time(13), Some(600)); // held since created
+    assert_eq!(time(14), Some(100)); // duration
+    assert_eq!(time(20), Some(3700)); // paused: runtime
+    assert_eq!(ui::format_secs(3700), "1h 1m");
+
+    assert_eq!(
+        counts(&state),
+        Counts {
+            running: 2,
+            queued: 2,
+            held: 2,
+            failed: 1,
+        }
+    );
+}
+
+#[test]
+fn test_last_output_line_is_cleaned() {
+    use crate::queue::last_output_line;
+    assert_eq!(
+        last_output_line(b"one\n\x1b[32mtwo\x1b[0m\n\n  \n"),
+        Some("two".to_string())
+    );
+    // \r progress redraws: keep the latest
+    assert_eq!(
+        last_output_line(b"build\nprogress 10%\rprogress 90%\r"),
+        Some("progress 90%".to_string())
+    );
+    assert_eq!(last_output_line(b"\n \n"), None);
+    assert_eq!(
+        last_output_line("caf\u{e9} \u{2713}\n".as_bytes()),
+        Some("caf\u{e9} \u{2713}".to_string())
+    );
+}
+
+#[tokio::test]
+async fn test_ui_snapshot_grouped_overview() -> Result<()> {
+    let state = overview_state();
+    let mut table_state = TableState::default();
+    table_state.select(Some(0));
+    insta::assert_snapshot!(render_overview(
+        &state,
+        true,
+        150,
+        26,
+        &mut table_state,
+        None
+    )?);
+    Ok(())
+}
+
+#[tokio::test]
+async fn test_ui_snapshot_grouped_overview_scrolled() -> Result<()> {
+    let state = overview_state();
+    let mut terminal = Terminal::new(TestBackend::new(150, 14))?;
+    let mut table_state = TableState::default();
+
+    // Select the last task, so the table scrolls down
+    table_state.select(Some(8));
+    render_overview(&state, true, 150, 14, &mut table_state, Some(&mut terminal))?;
+    assert!(table_state.offset() > 0);
+
+    // Move up to the first task of the sim-main group: its header scrolls into view too
+    table_state.select(Some(2));
+    let ui = render_overview(&state, true, 150, 14, &mut table_state, Some(&mut terminal))?;
+    let first_row = ui.lines().nth(6).unwrap_or_default();
+    assert!(
+        first_row.contains("sim-main  (1 parallel, running)"),
+        "header above the selected task is shown: {first_row}"
+    );
+    // The app's selection is still the task index
+    assert_eq!(table_state.selected(), Some(2));
+    insta::assert_snapshot!(ui);
+    Ok(())
+}
+
+#[tokio::test]
+async fn test_view_toggle_key() -> Result<()> {
+    use crate::App;
+    use crate::config::View;
+
+    let state = overview_state();
+    let config = Config {
+        columns: OVERVIEW_COLUMNS.to_vec(),
+        view: View::Groups,
+        ..Config::default()
+    };
+    let mut app = App::new(
+        MockPueueClient {
+            state: state.clone(),
+        },
+        config,
+    );
+    app.state = Some(state);
+    assert!(app.grouped);
+    assert_eq!(app.get_filtered_task_ids()[..3], [20, 21, 30]);
+
+    let mut terminal = Terminal::new(TestBackend::new(150, 26))?;
+    app.on_key_event(
+        KeyEvent::new(KeyCode::Char('v'), KeyModifiers::NONE),
+        &mut terminal,
+    )
+    .await?;
+    assert!(!app.grouped);
+    assert_eq!(app.get_filtered_task_ids()[..3], [10, 11, 12]);
     Ok(())
 }

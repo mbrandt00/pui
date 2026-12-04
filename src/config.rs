@@ -11,6 +11,9 @@ pub struct Config {
     /// Task table columns, in display order (the selection marker is always shown first)
     #[serde(default = "Column::default_columns")]
     pub columns: Vec<Column>,
+    /// Start in the flat table or with a section per pueue group (toggle with v)
+    #[serde(default)]
+    pub view: View,
     /// Path the config was loaded from (for error messages)
     #[serde(skip)]
     pub config_path: Option<PathBuf>,
@@ -21,6 +24,7 @@ impl Default for Config {
         Self {
             custom_commands: BTreeMap::new(),
             columns: Column::default_columns(),
+            view: View::default(),
             config_path: None,
         }
     }
@@ -39,6 +43,21 @@ pub enum Column {
     Group,
     Label,
     Priority,
+    /// Readable state: building, queued #N, held, paused, ok, failed
+    State,
+    /// Runtime while running, wait so far while queued or held, duration once done
+    Time,
+}
+
+/// How the task list is laid out
+#[derive(Debug, Deserialize, Clone, Copy, PartialEq, Eq, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum View {
+    /// One table of all tasks
+    #[default]
+    Table,
+    /// A section per pueue group
+    Groups,
 }
 
 impl Column {
@@ -209,6 +228,15 @@ columns = ["id", "group", "priority", "label", "status", "duration"]
                 Column::Duration,
             ]
         );
+    }
+
+    #[test]
+    fn test_config_view() {
+        let config: Config = toml::from_str("").unwrap();
+        assert_eq!(config.view, View::Table);
+        let config: Config = toml::from_str(r#"view = "groups""#).unwrap();
+        assert_eq!(config.view, View::Groups);
+        assert!(toml::from_str::<Config>(r#"view = "tree""#).is_err());
     }
 
     #[test]

@@ -3,18 +3,19 @@ mod exec;
 #[cfg(test)]
 mod log_stream_tests;
 mod pueue_client;
+mod queue;
 #[cfg(test)]
 mod tests;
 mod ui;
 
-use crate::config::{Config, CustomCommand, ParsedKey};
+use crate::config::{Config, CustomCommand, ParsedKey, View};
 
 use anyhow::Result;
 use crossterm::event::{Event, EventStream, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use futures::TryStreamExt;
 use futures::stream::{self, LocalBoxStream, StreamExt};
 use ratatui::{DefaultTerminal, Frame, layout::Rect, widgets::TableState};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 use tokio::time::MissedTickBehavior;
 
@@ -136,6 +137,10 @@ pub(crate) struct App<P: PueueClientOps> {
     help_scroll_offset: u16,
     /// Owns the independent connection and any in-progress log read.
     log_stream: Option<LogStream>,
+    /// Show a section per pueue group instead of one flat table
+    pub(crate) grouped: bool,
+    /// Last output line of each running task
+    pub(crate) last_lines: HashMap<usize, String>,
 }
 
 impl<P: PueueClientOps> App<P> {
@@ -143,6 +148,7 @@ impl<P: PueueClientOps> App<P> {
     pub fn new(pueue_client: P, config: Config) -> Self {
         let mut table_state = TableState::default();
         table_state.select(Some(0));
+        let grouped = config.view == View::Groups;
 
         Self {
             running: false,
@@ -161,6 +167,8 @@ impl<P: PueueClientOps> App<P> {
             config,
             help_scroll_offset: 0,
             log_stream: None,
+            grouped,
+            last_lines: HashMap::new(),
         }
     }
 
@@ -268,6 +276,8 @@ impl<P: PueueClientOps> App<P> {
             custom_commands: &self.config.custom_commands,
             config_path: self.config.config_path.as_deref(),
             columns: &self.config.columns,
+            grouped: self.grouped,
+            last_lines: &self.last_lines,
         };
 
         ui::draw(frame, &mut ui_state);
@@ -606,6 +616,10 @@ impl<P: PueueClientOps> App<P> {
                         KeyCode::Char('f') => {
                             self.app_mode = AppMode::Filter;
                         }
+                        KeyCode::Char('v') => {
+                            // Toggle between the group sections and the flat table
+                            self.grouped = !self.grouped;
+                        }
                         KeyCode::Char('s') => {
                             self.app_mode = AppMode::Sort;
                         }
@@ -828,37 +842,7 @@ impl<P: PueueClientOps> App<P> {
                     .map(|(id, _)| *id)
                     .collect();
 
-                // Sort by the selected field
-                ids.sort_by(|a, b| {
-                    let task_a = s.tasks.get(a);
-                    let task_b = s.tasks.get(b);
-                    match (task_a, task_b) {
-                        (Some(ta), Some(tb)) => match sort_field {
-                            SortField::Id => a.cmp(b),
-                            SortField::Status => {
-                                let sa = ui::status_display(&ta.status);
-                                let sb = ui::status_display(&tb.status);
-                                sa.cmp(&sb).then_with(|| a.cmp(b))
-                            }
-                            SortField::Command => {
-                                ta.command.cmp(&tb.command).then_with(|| a.cmp(b))
-                            }
-                            SortField::Path => ta.path.cmp(&tb.path).then_with(|| a.cmp(b)),
-                            // Within a group, list tasks in the order pueue will run them
-                            SortField::Group => ta
-                                .group
-                                .cmp(&tb.group)
-                                .then_with(|| tb.priority.cmp(&ta.priority))
-                                .then_with(|| a.cmp(b)),
-                            SortField::Label => ta.label.cmp(&tb.label).then_with(|| a.cmp(b)),
-                            // Highest priority first, as pueue starts those first
-                            SortField::Priority => {
-                                tb.priority.cmp(&ta.priority).then_with(|| a.cmp(b))
-                            }
-                        },
-                        _ => a.cmp(b),
-                    }
-                });
+                queue::sort_task_ids(s, &mut ids, sort_field, self.grouped);
                 ids
             })
             .unwrap_or_default()
@@ -867,6 +851,12 @@ impl<P: PueueClientOps> App<P> {
     /// Refresh the state immediately from the pueue client
     async fn refresh_state(&mut self) -> Result<()> {
         let new_state = self.pueue_client.get_state().await?;
+        self.last_lines = new_state
+            .tasks
+            .iter()
+            .filter(|(_, task)| matches!(task.status, TaskStatus::Running { .. }))
+            .filter_map(|(id, _)| Some((*id, self.pueue_client.last_output_line(*id)?)))
+            .collect();
         self.state = Some(new_state);
         Ok(())
     }
