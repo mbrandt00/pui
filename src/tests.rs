@@ -214,6 +214,10 @@ async fn test_ui_snapshot() -> Result<()> {
 
 /// A build-queue-like state: several lanes (groups), labels and priorities.
 fn queue_state() -> State {
+    // format_task reads the system time zone for end times; pin it like the other tests
+    unsafe {
+        std::env::set_var("TZ", "UTC");
+    }
     let mut state = State::default();
     let now = Local.timestamp_opt(1767225600, 0).unwrap();
     let task =
@@ -294,9 +298,6 @@ const QUEUE_COLUMNS: [Column; 8] = [
 
 /// Render `queue_state()` with the queue columns on a 170-column terminal
 fn render_queue(sort_mode: bool, sort_field: SortField) -> Result<String> {
-    unsafe {
-        std::env::set_var("TZ", "UTC");
-    }
     let state = queue_state();
     let task_ids: Vec<usize> = state.tasks.keys().cloned().collect();
     let mut terminal = Terminal::new(TestBackend::new(170, 16))?;
@@ -401,10 +402,6 @@ fn test_row_style_held_stashed_task_has_its_own_colour() {
 
 #[test]
 fn test_filter_matches_shown_optional_columns_only() {
-    // format_task reads the system time zone; pin it like the snapshot tests do
-    unsafe {
-        std::env::set_var("TZ", "UTC");
-    }
     let state = queue_state();
     let now = jiff::Timestamp::from_second(1767225600).unwrap();
     let held = ui::format_task(3, &state.tasks[&3], &now);
