@@ -1,6 +1,5 @@
 ---
 source: src/tests.rs
-assertion_line: 341
 expression: "render_queue(false, SortField::default())?"
 ---
                                                                                                                                                                           

@@ -64,7 +64,7 @@ impl<'a> FormattedTask<'a> {
                 .label
                 .is_some_and(|label| label.to_lowercase().contains(&filter)),
             Column::Priority => self.priority.contains(&filter),
-            Column::State => self.state.contains(&filter),
+            Column::State => self.state.to_lowercase().contains(&filter),
             _ => false,
         });
         shown_matches

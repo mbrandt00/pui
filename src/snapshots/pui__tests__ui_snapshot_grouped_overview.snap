@@ -1,6 +1,5 @@
 ---
 source: src/tests.rs
-assertion_line: 2096
 expression: "render_overview(&state, true, 150, 26, &mut table_state, None)?"
 ---
                                                                                                                                                       

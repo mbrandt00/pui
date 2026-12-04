@@ -159,9 +159,15 @@ pub fn counts(state: &State) -> Counts {
 pub fn last_output_line(tail: &[u8]) -> Option<String> {
     let text = strip_ansi(&String::from_utf8_lossy(tail));
     text.split(['\n', '\r'])
-        .map(str::trim_end)
         .rfind(|line| !line.trim().is_empty())
-        .map(str::to_string)
+        .map(|line| {
+            // Tabs and other control characters would garble a one-line cell
+            line.trim_end()
+                .replace('\t', "    ")
+                .chars()
+                .filter(|c| !c.is_control())
+                .collect()
+        })
 }
 
 fn strip_ansi(text: &str) -> String {

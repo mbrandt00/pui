@@ -1,6 +1,5 @@
 ---
 source: src/tests.rs
-assertion_line: 1505
 expression: ui
 ---
                                                                                 

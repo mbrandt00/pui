@@ -2083,6 +2083,10 @@ fn test_last_output_line_is_cleaned() {
     );
     assert_eq!(last_output_line(b"\n \n"), None);
     assert_eq!(
+        last_output_line(b"a.swift:3:\tlet x\x07 = 1\n"),
+        Some("a.swift:3:    let x = 1".to_string())
+    );
+    assert_eq!(
         last_output_line("caf\u{e9} \u{2713}\n".as_bytes()),
         Some("caf\u{e9} \u{2713}".to_string())
     );
