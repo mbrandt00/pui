@@ -1690,3 +1690,51 @@ simple = { key = "t", cmd = ["echo", "test"] }
     let simple = config.custom_commands.get("simple").unwrap();
     assert_eq!(simple.key, "t");
 }
+
+#[test]
+fn test_parse_args_filter() {
+    let args = |a: &[&str]| crate::parse_args(a.iter().map(|s| s.to_string()));
+
+    assert_eq!(args(&[]).unwrap(), None);
+    assert_eq!(args(&["--filter", "wt3"]).unwrap().as_deref(), Some("wt3"));
+    assert_eq!(args(&["-f", "app wt"]).unwrap().as_deref(), Some("app wt"));
+    assert_eq!(args(&["--filter=wt3"]).unwrap().as_deref(), Some("wt3"));
+    assert!(args(&["--filter"]).is_err());
+    assert!(args(&["--nope"]).is_err());
+}
+
+#[tokio::test]
+async fn test_startup_filter_acts_as_typed_filter() -> Result<()> {
+    use crate::App;
+
+    let state = queue_state();
+    let config = Config {
+        columns: QUEUE_COLUMNS.to_vec(),
+        ..Config::default()
+    };
+    let mut app = App::new(
+        MockPueueClient {
+            state: state.clone(),
+        },
+        config,
+    );
+    app.state = Some(state);
+    app.filter_text = crate::parse_args(["-f".to_string(), "wt3".to_string()])?.unwrap();
+
+    // Only the matching task is listed, and the footer shows the filter
+    assert_eq!(app.get_filtered_task_ids(), vec![3]);
+    let mut terminal = Terminal::new(TestBackend::new(170, 16))?;
+    terminal.draw(|f| app.draw(f))?;
+    let ui = buffer_contents(terminal.backend().buffer());
+    assert!(ui.contains("Filter: wt3 (Esc to clear)"), "{ui}");
+
+    // Esc clears it as usual
+    let mut terminal = Terminal::new(TestBackend::new(170, 16))?;
+    app.on_key_event(
+        KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE),
+        &mut terminal,
+    )
+    .await?;
+    assert_eq!(app.get_filtered_task_ids(), vec![0, 1, 2, 3, 4]);
+    Ok(())
+}

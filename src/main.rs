@@ -23,9 +23,37 @@ use pueue_lib::message::TaskToRestart;
 use pueue_lib::state::State;
 use pueue_lib::task::TaskStatus;
 
+const USAGE: &str = "Usage: pui [-f|--filter <text>]";
+
+/// Parse command line arguments (without the program name) into the initial filter text
+pub(crate) fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Option<String>> {
+    let mut args = args.into_iter();
+    let mut filter = None;
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "-f" | "--filter" => {
+                let text = args
+                    .next()
+                    .ok_or_else(|| anyhow::anyhow!("{arg} needs a value\n{USAGE}"))?;
+                filter = Some(text);
+            }
+            "-h" | "--help" => {
+                println!("{USAGE}");
+                std::process::exit(0);
+            }
+            _ => match arg.strip_prefix("--filter=") {
+                Some(text) => filter = Some(text.to_string()),
+                None => anyhow::bail!("unexpected argument '{arg}'\n{USAGE}"),
+            },
+        }
+    }
+    Ok(filter)
+}
+
 #[tokio::main]
 async fn main() -> Result<()> {
-    // Load config before initializing terminal (so errors print normally)
+    // Parse args and load config before initializing terminal (so errors print normally)
+    let filter = parse_args(std::env::args().skip(1))?;
     let config = Config::load()?;
 
     let terminal = ratatui::init();
@@ -37,7 +65,9 @@ async fn main() -> Result<()> {
             return Ok(());
         }
     };
-    let app = App::new(pueue_client, config);
+    let mut app = App::new(pueue_client, config);
+    // Start as if the filter had been typed, so Esc clears it and f edits it
+    app.filter_text = filter.unwrap_or_default();
     let result = app.run(terminal).await;
     ratatui::restore();
     result

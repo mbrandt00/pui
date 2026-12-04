@@ -46,6 +46,12 @@ To start pui:
 pui
 ```
 
+To start with the task list already filtered (as if typed after `f`; Esc clears it):
+
+```bash
+pui --filter build   # or: pui -f build, pui --filter=build
+```
+
 ## Configuration
 
 Pui is configured via a TOML file located at the platform-specific config directory:
