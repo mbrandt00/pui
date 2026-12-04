@@ -199,7 +199,7 @@ pub fn format_task<'a>(id: usize, task: &'a Task, now: &jiff::Timestamp) -> Form
         priority: task.priority.to_string(),
         state: queue::state_text(&task.status, task.label.as_deref(), None),
         time: queue::time_secs(task, now)
-            .map(|secs| format_secs(secs))
+            .map(format_secs)
             .unwrap_or_else(|| "-".to_string()),
     }
 }
@@ -321,6 +321,7 @@ pub fn build_help_text(
     help_text.push_str("  d         Show task details\n");
     help_text.push_str("  f         Filter tasks\n");
     help_text.push_str("  s         Sort tasks\n");
+    help_text.push_str("  v         Toggle group view\n");
     help_text.push_str("  c         Edit config file\n");
     help_text.push_str("  q         Quit\n");
     help_text.push_str("  Esc       Clear selection/filter\n");
@@ -661,6 +662,12 @@ pub fn draw(f: &mut Frame, ui_state: &mut UiState) {
         Line::from(format!(
             "{} selected (Esc to clear)",
             ui_state.selected_task_ids.len()
+        ))
+    } else if let Some(state) = ui_state.state {
+        let c = queue::counts(state);
+        Line::from(format!(
+            "{} running · {} queued · {} held · {} failed",
+            c.running, c.queued, c.held, c.failed
         ))
     } else {
         Line::from("Connected to Pueue daemon")

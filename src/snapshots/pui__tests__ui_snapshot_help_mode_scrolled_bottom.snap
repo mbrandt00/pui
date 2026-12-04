@@ -1,19 +1,20 @@
 ---
 source: src/tests.rs
+assertion_line: 1578
 expression: ui
 ---
                                                                                 
  ┌ Pui - Pueue TUI ───────────────────────────────────────────────────────────┐ 
  │r: Run | p┌ Key Bindings (? or Esc to close) ────────────────────┐ace: Selec│ 
- └──────────│  Backspace Remove task(s)                           ↑│──────────┘ 
- ┌ Tasks ───│  Space     Toggle selection                         ║│──────────┐ 
- │     Id   │  ?         Show this help                           ║│atus      │ 
- │>>   0    │                                                     ║│nning     │ 
- │     1    │Other                                                ║│ccess     │ 
- │     2    │  Ctrl+a    Select all tasks                         ║│iled (1)  │ 
- │          │  d         Show task details                        ║│          │ 
+ └──────────│  Space     Toggle selection                         ↑│──────────┘ 
+ ┌ Tasks ───│  ?         Show this help                           ║│──────────┐ 
+ │     Id   │                                                     ║│atus      │ 
+ │>>   0    │Other                                                ║│nning     │ 
+ │     1    │  Ctrl+a    Select all tasks                         ║│ccess     │ 
+ │     2    │  d         Show task details                        ║│iled (1)  │ 
  │          │  f         Filter tasks                             ║│          │ 
  │          │  s         Sort tasks                               ║│          │ 
+ │          │  v         Toggle group view                        ║│          │ 
  │          │  c         Edit config file                         ║│          │ 
  │          │  q         Quit                                     ║│          │ 
  │          │  Esc       Clear selection/filter                   █│          │ 
@@ -23,5 +24,5 @@ expression: ui
  │          │  ctrl+g     lazygit                                 █│          │ 
  └──────────│                                                     █│──────────┘ 
  ┌──────────│Config: /home/user/.config/pui/config.toml           ↓│──────────┐ 
- │Connected └──────────────────────────────────────────────────────┘          │ 
+ │1 running └──────────────────────────────────────────────────────┘          │ 
  └────────────────────────────────────────────────────────────────────────────┘

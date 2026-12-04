@@ -84,6 +84,12 @@ Also available: `group` (the pueue group), `label` and `priority`. For example, 
 columns = ["id", "group", "priority", "label", "path", "duration", "status"]
 ```
 
+Two more columns summarise the queue: `state` (building, queued #N in run order, held, paused, ok, failed) and `time` (runtime while running, wait so far while queued or held, duration once done).
+
+### View
+
+`view = "groups"` shows a section per pueue group, with the group's parallel limit and status, and its tasks in run order: running, queued, held, done. A running task's last output line is shown under it. Press `v` to switch between this and the flat table (`view = "table"`, the default).
+
 ### Custom Commands
 
 Custom commands are key-bound commands that run in the selected task's working directory. Each command has:
