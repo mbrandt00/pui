@@ -464,46 +464,36 @@ pub fn draw(f: &mut Frame, ui_state: &mut UiState) {
             .add_modifier(Modifier::BOLD);
         let normal = Style::default();
 
-        let id_style = if ui_state.sort_field == SortField::Id {
-            highlight
-        } else {
-            normal
-        };
-        let status_style = if ui_state.sort_field == SortField::Status {
-            highlight
-        } else {
-            normal
-        };
-        let command_style = if ui_state.sort_field == SortField::Command {
-            highlight
-        } else {
-            normal
-        };
-        let path_style = if ui_state.sort_field == SortField::Path {
-            highlight
-        } else {
-            normal
-        };
+        // (text before the key, key, text after the key, field)
+        let mut options = vec![
+            ("", "i", "d", SortField::Id),
+            ("", "s", "tatus", SortField::Status),
+            ("", "c", "ommand", SortField::Command),
+            ("", "p", "ath", SortField::Path),
+        ];
+        for column in ui_state.columns {
+            match column {
+                Column::Group => options.push(("", "g", "roup", SortField::Group)),
+                Column::Label => options.push(("", "l", "abel", SortField::Label)),
+                Column::Priority => options.push(("p", "r", "iority", SortField::Priority)),
+                _ => {}
+            }
+        }
 
-        Line::from(vec![
-            Span::raw("Sort by: "),
-            Span::raw("[").style(id_style),
-            Span::raw("i").style(id_style.add_modifier(Modifier::UNDERLINED)),
-            Span::raw("]d").style(id_style),
-            Span::raw(" | "),
-            Span::raw("[").style(status_style),
-            Span::raw("s").style(status_style.add_modifier(Modifier::UNDERLINED)),
-            Span::raw("]tatus").style(status_style),
-            Span::raw(" | "),
-            Span::raw("[").style(command_style),
-            Span::raw("c").style(command_style.add_modifier(Modifier::UNDERLINED)),
-            Span::raw("]ommand").style(command_style),
-            Span::raw(" | "),
-            Span::raw("[").style(path_style),
-            Span::raw("p").style(path_style.add_modifier(Modifier::UNDERLINED)),
-            Span::raw("]ath").style(path_style),
-            Span::raw(" | Esc: cancel"),
-        ])
+        let mut spans = vec![Span::raw("Sort by: ")];
+        for (before, key, after, field) in options {
+            let style = if ui_state.sort_field == field {
+                highlight
+            } else {
+                normal
+            };
+            spans.push(Span::raw(format!("{before}[")).style(style));
+            spans.push(Span::raw(key).style(style.add_modifier(Modifier::UNDERLINED)));
+            spans.push(Span::raw(format!("]{after}")).style(style));
+            spans.push(Span::raw(" | "));
+        }
+        spans.push(Span::raw("Esc: cancel"));
+        Line::from(spans)
     } else if ui_state.input_mode {
         Line::from(format!("Filter: {}_ (Esc to clear)", ui_state.filter_text))
     } else if !ui_state.filter_text.is_empty() {

@@ -50,6 +50,9 @@ pub enum SortField {
     Status,
     Command,
     Path,
+    Group,
+    Label,
+    Priority,
 }
 
 #[derive(Debug)]
@@ -330,6 +333,18 @@ impl<P: PueueClientOps> App<P> {
                 }
                 KeyCode::Char('p') => {
                     self.sort_field = SortField::Path;
+                    next_mode = Some(AppMode::Normal);
+                }
+                KeyCode::Char('g') => {
+                    self.sort_field = SortField::Group;
+                    next_mode = Some(AppMode::Normal);
+                }
+                KeyCode::Char('l') => {
+                    self.sort_field = SortField::Label;
+                    next_mode = Some(AppMode::Normal);
+                }
+                KeyCode::Char('r') => {
+                    self.sort_field = SortField::Priority;
                     next_mode = Some(AppMode::Normal);
                 }
                 KeyCode::Char('q') => self.quit(),
@@ -799,6 +814,17 @@ impl<P: PueueClientOps> App<P> {
                                 ta.command.cmp(&tb.command).then_with(|| a.cmp(b))
                             }
                             SortField::Path => ta.path.cmp(&tb.path).then_with(|| a.cmp(b)),
+                            // Within a group, list tasks in the order pueue will run them
+                            SortField::Group => ta
+                                .group
+                                .cmp(&tb.group)
+                                .then_with(|| tb.priority.cmp(&ta.priority))
+                                .then_with(|| a.cmp(b)),
+                            SortField::Label => ta.label.cmp(&tb.label).then_with(|| a.cmp(b)),
+                            // Highest priority first, as pueue starts those first
+                            SortField::Priority => {
+                                tb.priority.cmp(&ta.priority).then_with(|| a.cmp(b))
+                            }
                         },
                         _ => a.cmp(b),
                     }

@@ -281,8 +281,19 @@ fn queue_state() -> State {
     state
 }
 
-#[tokio::test]
-async fn test_ui_snapshot_queue_columns() -> Result<()> {
+const QUEUE_COLUMNS: [Column; 8] = [
+    Column::Id,
+    Column::Group,
+    Column::Priority,
+    Column::Label,
+    Column::Path,
+    Column::Command,
+    Column::Duration,
+    Column::Status,
+];
+
+/// Render `queue_state()` with the queue columns on a 170-column terminal
+fn render_queue(sort_mode: bool, sort_field: SortField) -> Result<String> {
     unsafe {
         std::env::set_var("TZ", "UTC");
     }
@@ -292,16 +303,6 @@ async fn test_ui_snapshot_queue_columns() -> Result<()> {
     let jiff_now = jiff::Timestamp::from_second(1767225600).unwrap();
     let mut table_state = TableState::default();
     table_state.select(Some(0));
-    let columns = [
-        Column::Id,
-        Column::Group,
-        Column::Priority,
-        Column::Label,
-        Column::Path,
-        Column::Command,
-        Column::Duration,
-        Column::Status,
-    ];
 
     terminal.draw(|f| {
         let mut ui_state = ui::UiState {
@@ -312,8 +313,8 @@ async fn test_ui_snapshot_queue_columns() -> Result<()> {
             show_details: false,
             filter_text: "",
             input_mode: false,
-            sort_mode: false,
-            sort_field: SortField::default(),
+            sort_mode,
+            sort_field,
             log_view: None,
             connection_error: None,
             error_modal: None,
@@ -322,13 +323,58 @@ async fn test_ui_snapshot_queue_columns() -> Result<()> {
             help_scroll_offset: 0,
             custom_commands: &BTreeMap::new(),
             config_path: None,
-            columns: &columns,
+            columns: &QUEUE_COLUMNS,
         };
         ui::draw(f, &mut ui_state);
     })?;
 
-    insta::assert_snapshot!(buffer_contents(terminal.backend().buffer()));
+    Ok(buffer_contents(terminal.backend().buffer()))
+}
+
+#[tokio::test]
+async fn test_ui_snapshot_queue_columns() -> Result<()> {
+    insta::assert_snapshot!(render_queue(false, SortField::default())?);
     Ok(())
+}
+
+#[tokio::test]
+async fn test_ui_snapshot_sort_mode_queue_columns() -> Result<()> {
+    let ui = render_queue(true, SortField::Priority)?;
+    let footer = ui.lines().nth(13).unwrap_or_default();
+    assert!(
+        footer.contains("[g]roup | p[r]iority | [l]abel"),
+        "sort footer offers the shown optional columns: {footer}"
+    );
+    insta::assert_snapshot!(ui);
+    Ok(())
+}
+
+#[tokio::test]
+async fn test_sort_by_group_priority_and_label() {
+    use crate::App;
+
+    let state = queue_state();
+    let mut config = Config::default();
+    config.columns = QUEUE_COLUMNS.to_vec();
+    let mut app = App::new(
+        MockPueueClient {
+            state: state.clone(),
+        },
+        config,
+    );
+    app.state = Some(state);
+
+    // Group, then highest priority first within the group, then id
+    app.sort_field = SortField::Group;
+    assert_eq!(app.get_filtered_task_ids(), vec![2, 4, 1, 0, 3]);
+
+    // Highest priority first, then id
+    app.sort_field = SortField::Priority;
+    assert_eq!(app.get_filtered_task_ids(), vec![1, 0, 2, 3, 4]);
+
+    // Unlabelled first, then by label
+    app.sort_field = SortField::Label;
+    assert_eq!(app.get_filtered_task_ids(), vec![4, 0, 1, 2, 3]);
 }
 
 #[test]

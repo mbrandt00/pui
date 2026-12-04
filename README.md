@@ -12,7 +12,7 @@ Pui can manage long-running services. It is also useful for finite-lived process
 - **Task management** — start, pause, kill, restart, and remove tasks
 - **Streaming log viewer** — real-time log streaming with autoscroll
 - **Task filtering** — interactive text filter across id, status, command, path, and any shown group/label/priority column
-- **Column sorting** — sort tasks by id, status, command, or path
+- **Column sorting** — sort tasks by id, status, command, or path; and by group, label, or priority when those columns are shown
 - **Multi-select** — toggle selection on multiple tasks then apply actions to all selected tasks at once
 - **Custom commands** — define key-bound commands that run in the selected task's working directory (e.g., launch lazygit, an editor, or shell)
 
