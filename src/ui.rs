@@ -237,8 +237,9 @@ fn group_header(state: &State, group: &str) -> Line<'static> {
     let (text, color) = match state.groups.get(group) {
         Some(g) => {
             let status = format!("{:?}", g.status).to_lowercase();
+            // Reset = the terminal's text colour; palette white is near-invisible on light themes.
             let color = if g.status == GroupStatus::Running {
-                Color::White
+                Color::Reset
             } else {
                 Color::Yellow
             };
@@ -247,7 +248,7 @@ fn group_header(state: &State, group: &str) -> Line<'static> {
                 color,
             )
         }
-        None => (group.to_string(), Color::White),
+        None => (group.to_string(), Color::Reset),
     };
     Line::from(text).style(Style::default().fg(color).add_modifier(Modifier::BOLD))
 }
@@ -486,11 +487,10 @@ pub fn draw(f: &mut Frame, ui_state: &mut UiState) {
         let task_table = Table::new(rows, widths)
             .header(header)
             .block(Block::default().borders(Borders::ALL).title(" Tasks "))
-            .row_highlight_style(
-                Style::default()
-                    .add_modifier(Modifier::BOLD)
-                    .bg(Color::Rgb(50, 50, 50)),
-            )
+            // Palette slot 236, not a fixed RGB: the terminal theme defines it (Ghostty's
+            // custom-light/-dark set it one step from their background), so the selection
+            // stays subtle in light and dark mode and keeps the row's own text colour.
+            .row_highlight_style(Style::default().add_modifier(Modifier::BOLD).bg(Color::Indexed(236)))
             .highlight_symbol(">> ");
 
         // The table selects display rows; the app selects tasks. Map, render, map back.
