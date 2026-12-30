@@ -4,6 +4,7 @@ mod exec;
 mod log_stream_tests;
 mod pueue_client;
 mod queue;
+mod sessions;
 #[cfg(test)]
 mod tests;
 mod ui;
@@ -20,42 +21,55 @@ use std::time::Duration;
 use tokio::time::MissedTickBehavior;
 
 use crate::pueue_client::{PueueClient, PueueClientOps};
+use crate::sessions::{Action, Open, SessionsView};
 use pueue_lib::message::TaskToRestart;
 use pueue_lib::state::State;
 use pueue_lib::task::TaskStatus;
 
-const USAGE: &str = "Usage: pui [-f|--filter <text>]";
+const USAGE: &str = "Usage: pui [-f|--filter <text>] [--sessions]";
 
-/// Parse command line arguments (without the program name) into the initial filter text
-pub(crate) fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Option<String>> {
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct Args {
+    /// Initial filter text
+    pub(crate) filter: Option<String>,
+    /// Start in the sessions view
+    pub(crate) sessions: bool,
+}
+
+/// Parse command line arguments (without the program name)
+pub(crate) fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Args> {
     let mut args = args.into_iter();
-    let mut filter = None;
+    let mut parsed = Args::default();
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "-f" | "--filter" => {
                 let text = args
                     .next()
                     .ok_or_else(|| anyhow::anyhow!("{arg} needs a value\n{USAGE}"))?;
-                filter = Some(text);
+                parsed.filter = Some(text);
             }
+            "--sessions" => parsed.sessions = true,
             "-h" | "--help" => {
                 println!("{USAGE}");
                 std::process::exit(0);
             }
             _ => match arg.strip_prefix("--filter=") {
-                Some(text) => filter = Some(text.to_string()),
+                Some(text) => parsed.filter = Some(text.to_string()),
                 None => anyhow::bail!("unexpected argument '{arg}'\n{USAGE}"),
             },
         }
     }
-    Ok(filter)
+    Ok(parsed)
 }
 
 #[tokio::main]
 async fn main() -> Result<()> {
     // Parse args and load config before initializing terminal (so errors print normally)
-    let filter = parse_args(std::env::args().skip(1))?;
+    let args = parse_args(std::env::args().skip(1))?;
     let config = Config::load()?;
+    if args.sessions && config.sessions.is_none() {
+        anyhow::bail!("--sessions needs a [sessions] command in the config file");
+    }
 
     let terminal = ratatui::init();
     let pueue_client = match PueueClient::new().await {
@@ -68,7 +82,10 @@ async fn main() -> Result<()> {
     };
     let mut app = App::new(pueue_client, config);
     // Start as if the filter had been typed, so Esc clears it and f edits it
-    app.filter_text = filter.unwrap_or_default();
+    app.filter_text = args.filter.unwrap_or_default();
+    if args.sessions {
+        app.show_sessions();
+    }
     let result = app.run(terminal).await;
     ratatui::restore();
     result
@@ -141,6 +158,10 @@ pub(crate) struct App<P: PueueClientOps> {
     pub(crate) grouped: bool,
     /// Last output line of each running task
     pub(crate) last_lines: HashMap<usize, String>,
+    /// The sessions view, if one is configured
+    sessions: Option<SessionsView>,
+    /// Show the sessions view instead of the queue
+    pub(crate) showing_sessions: bool,
 }
 
 impl<P: PueueClientOps> App<P> {
@@ -149,6 +170,7 @@ impl<P: PueueClientOps> App<P> {
         let mut table_state = TableState::default();
         table_state.select(Some(0));
         let grouped = config.view == View::Groups;
+        let sessions = config.sessions.clone().map(SessionsView::new);
 
         Self {
             running: false,
@@ -169,6 +191,8 @@ impl<P: PueueClientOps> App<P> {
             log_stream: None,
             grouped,
             last_lines: HashMap::new(),
+            sessions,
+            showing_sessions: false,
         }
     }
 
@@ -206,6 +230,18 @@ impl<P: PueueClientOps> App<P> {
                     }
                     std::future::pending::<Option<Result<String>>>().await
                 } => self.on_log_update(chunk),
+
+                // Only resolves while the sessions view is refreshing
+                update = async {
+                    match &mut self.sessions {
+                        Some(sessions) => sessions.next_update().await,
+                        None => std::future::pending().await,
+                    }
+                } => {
+                    if let Some(sessions) = &mut self.sessions {
+                        sessions.on_update(update);
+                    }
+                }
 
                 // Tick timeout for state refresh
                 _ = tick_interval.tick() => {
@@ -246,6 +282,16 @@ impl<P: PueueClientOps> App<P> {
 
     /// Renders the user interface.
     pub(crate) fn draw(&mut self, frame: &mut Frame) {
+        // A log opened from the sessions view, and errors, are drawn by the queue's code below
+        if self.showing_sessions
+            && self.error_modal.is_none()
+            && !matches!(self.app_mode, AppMode::Log(_))
+            && let Some(sessions) = &mut self.sessions
+        {
+            sessions.draw(frame);
+            return;
+        }
+
         let task_ids = self.get_sorted_task_ids(&self.filter_text, self.sort_field);
 
         // Sync table selection with current_task_id
@@ -340,6 +386,14 @@ impl<P: PueueClientOps> App<P> {
         key: KeyEvent,
         terminal: &mut ratatui::Terminal<B>,
     ) -> Result<()> {
+        if self.showing_sessions
+            && self.error_modal.is_none()
+            && matches!(self.app_mode, AppMode::Normal)
+        {
+            self.on_sessions_key(key, terminal);
+            return Ok(());
+        }
+
         let mut next_mode = None;
 
         match &mut self.app_mode {
@@ -468,6 +522,7 @@ impl<P: PueueClientOps> App<P> {
                             self.select_all();
                         }
                         KeyCode::Char('q') => self.quit(),
+                        KeyCode::Tab => self.show_sessions(),
                         KeyCode::Esc => {
                             if !self.filter_text.is_empty() {
                                 self.filter_text.clear();
@@ -802,6 +857,43 @@ impl<P: PueueClientOps> App<P> {
         }
 
         Ok(())
+    }
+
+    /// Switch to the sessions view, if one is configured
+    pub(crate) fn show_sessions(&mut self) {
+        if let Some(sessions) = &mut self.sessions {
+            sessions.start();
+            self.showing_sessions = true;
+        }
+    }
+
+    fn on_sessions_key<B: ratatui::backend::Backend<Error: Send + Sync + 'static>>(
+        &mut self,
+        key: KeyEvent,
+        terminal: &mut ratatui::Terminal<B>,
+    ) {
+        let Some(sessions) = &mut self.sessions else {
+            return;
+        };
+        match sessions.on_key(key) {
+            Action::None => {}
+            Action::Quit => self.quit(),
+            Action::ShowQueue => {
+                sessions.stop();
+                self.showing_sessions = false;
+            }
+            Action::Open(Open::Log { log }) => {
+                self.app_mode = AppMode::Log(self.start_log_stream(log));
+            }
+            Action::Open(Open::Run { run, quit }) => {
+                let dir = std::env::current_dir().unwrap_or_else(|_| "/".into());
+                match exec::run_command(terminal, &run, &dir) {
+                    Ok(()) if quit => self.quit(),
+                    Ok(()) => {}
+                    Err(e) => self.error_modal = Some(format!("'{}' failed: {e}", run.join(" "))),
+                }
+            }
+        }
     }
 
     /// Select all visible (filtered) tasks.

@@ -1717,7 +1717,8 @@ simple = { key = "t", cmd = ["echo", "test"] }
 
 #[test]
 fn test_parse_args_filter() {
-    let args = |a: &[&str]| crate::parse_args(a.iter().map(|s| s.to_string()));
+    let parse = |a: &[&str]| crate::parse_args(a.iter().map(|s| s.to_string()));
+    let args = |a: &[&str]| parse(a).map(|args| args.filter);
 
     assert_eq!(args(&[]).unwrap(), None);
     assert_eq!(args(&["--filter", "wt3"]).unwrap().as_deref(), Some("wt3"));
@@ -1725,6 +1726,8 @@ fn test_parse_args_filter() {
     assert_eq!(args(&["--filter=wt3"]).unwrap().as_deref(), Some("wt3"));
     assert!(args(&["--filter"]).is_err());
     assert!(args(&["--nope"]).is_err());
+    assert!(!parse(&["-f", "x"]).unwrap().sessions);
+    assert!(parse(&["--sessions"]).unwrap().sessions);
 }
 
 #[tokio::test]
@@ -1743,7 +1746,9 @@ async fn test_startup_filter_acts_as_typed_filter() -> Result<()> {
         config,
     );
     app.state = Some(state);
-    app.filter_text = crate::parse_args(["-f".to_string(), "wt3".to_string()])?.unwrap();
+    app.filter_text = crate::parse_args(["-f".to_string(), "wt3".to_string()])?
+        .filter
+        .unwrap();
 
     // Only the matching task is listed, and the footer shows the filter
     assert_eq!(app.get_filtered_task_ids(), vec![3]);
@@ -2162,5 +2167,45 @@ async fn test_view_toggle_key() -> Result<()> {
     .await?;
     assert!(!app.grouped);
     assert_eq!(app.get_filtered_task_ids()[..3], [10, 11, 12]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn test_tab_switches_between_queue_and_sessions() -> Result<()> {
+    use crate::App;
+
+    let config: Config = toml::from_str(
+        r#"
+[sessions]
+cmd = ["echo", '{"columns": [{"title": "Session"}], "rows": [{"id": "a", "cells": ["Alpha"], "open": {"log": 0}}]}']
+"#,
+    )?;
+    let mut app = App::new(MockPueueClient::new(), config);
+    app.state = Some(MockPueueClient::new().state);
+    let mut terminal = Terminal::new(TestBackend::new(100, 20))?;
+    let press = |code| KeyEvent::new(code, KeyModifiers::NONE);
+
+    app.on_key_event(press(KeyCode::Tab), &mut terminal).await?;
+    assert!(app.showing_sessions);
+    let update = app.sessions.as_mut().unwrap().next_update().await;
+    app.sessions.as_mut().unwrap().on_update(update);
+    terminal.draw(|f| app.draw(f))?;
+    let ui = buffer_contents(terminal.backend().buffer());
+    assert!(ui.contains("Alpha") && !ui.contains("sleep 60"), "{ui}");
+
+    // A job's log opens over the sessions view, and closing it returns there
+    app.on_key_event(press(KeyCode::Enter), &mut terminal)
+        .await?;
+    assert!(matches!(app.app_mode, crate::AppMode::Log(_)));
+    app.app_mode = crate::AppMode::Normal;
+    app.on_key_event(press(KeyCode::Tab), &mut terminal).await?;
+    terminal.draw(|f| app.draw(f))?;
+    let ui = buffer_contents(terminal.backend().buffer());
+    assert!(ui.contains("sleep 60"), "{ui}");
+
+    // Without a [sessions] command, Tab does nothing
+    let mut app = App::new(MockPueueClient::new(), Config::default());
+    app.on_key_event(press(KeyCode::Tab), &mut terminal).await?;
+    assert!(!app.showing_sessions);
     Ok(())
 }

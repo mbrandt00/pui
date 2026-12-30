@@ -1,3 +1,4 @@
+use crate::sessions::SessionsConfig;
 use anyhow::{Context, Result};
 use etcetera::{BaseStrategy, choose_base_strategy};
 use serde::Deserialize;
@@ -14,6 +15,8 @@ pub struct Config {
     /// Start in the flat table or with a section per pueue group (toggle with v)
     #[serde(default)]
     pub view: View,
+    /// Command that lists sessions for the sessions view (Tab); without it there is no such view
+    pub sessions: Option<SessionsConfig>,
     /// Path the config was loaded from (for error messages)
     #[serde(skip)]
     pub config_path: Option<PathBuf>,
@@ -25,6 +28,7 @@ impl Default for Config {
             custom_commands: BTreeMap::new(),
             columns: Column::default_columns(),
             view: View::default(),
+            sessions: None,
             config_path: None,
         }
     }

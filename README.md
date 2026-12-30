@@ -90,6 +90,35 @@ Two more columns summarise the queue: `state` (building, queued #N in run order,
 
 `view = "groups"` shows a section per pueue group, with the group's parallel limit and status, and its tasks in run order: running, queued, held, done. A running task's last output line is shown under it. Press `v` to switch between this and the flat table (`view = "table"`, the default).
 
+### Sessions
+
+A second view for work that isn't in pueue, such as terminal sessions and what they are running. `Tab` switches between it and the queue, and `pui --sessions` starts there. Its rows come from a command, run every `interval` seconds while the view is open:
+
+```toml
+[sessions]
+cmd = ["my-sessions-script"]
+interval = 3
+```
+
+The command prints JSON:
+
+```json
+{
+  "summary": "1 working",
+  "columns": [{ "title": "State", "width": 10 }, { "title": "Session", "fill": 2 }, { "title": "Branch" }],
+  "rows": [
+    { "id": "a", "key": "3", "cells": ["working", "Fix the parser", "fix/parser"], "color": "blue",
+      "details": "Shown by d", "open": { "run": ["tmux", "switch-client", "-t", "%12"], "quit": true } },
+    { "id": "a/1", "cells": ["running", "└ tests"], "color": "green", "open": { "log": 7 } },
+    { "id": "rest", "heading": true, "cells": ["── other jobs ──"], "color": "grey" }
+  ]
+}
+```
+
+- A column has a fixed `width`, or shares the space left in proportion to `fill` (1 by default).
+- `id` must stay the same between runs, so the cursor can follow its row. `color` is `red`, `green`, `yellow`, `blue`, `magenta`, `grey` or `plain`.
+- `Enter` does what `open` says: show a pueue task's `log`, or `run` a command and, with `quit`, close pui. `key` is a digit that opens the row directly.
+
 ### Custom Commands
 
 Custom commands are key-bound commands that run in the selected task's working directory. Each command has:

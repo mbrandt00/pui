@@ -323,6 +323,7 @@ pub fn build_help_text(
     help_text.push_str("  f         Filter tasks\n");
     help_text.push_str("  s         Sort tasks\n");
     help_text.push_str("  v         Toggle group view\n");
+    help_text.push_str("  Tab       Sessions view (if configured)\n");
     help_text.push_str("  c         Edit config file\n");
     help_text.push_str("  q         Quit\n");
     help_text.push_str("  Esc       Clear selection/filter\n");

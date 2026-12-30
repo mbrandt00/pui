@@ -5,15 +5,15 @@ expression: ui
                                                                                 
  ┌ Pui - Pueue TUI ───────────────────────────────────────────────────────────┐ 
  │r: Run | p┌ Key Bindings (? or Esc to close) ────────────────────┐ace: Selec│ 
- └──────────│  Space     Toggle selection                         ↑│──────────┘ 
- ┌ Tasks ───│  ?         Show this help                           ║│──────────┐ 
- │     Id   │                                                     ║│atus      │ 
- │>>   0    │Other                                                ║│nning     │ 
- │     1    │  Ctrl+a    Select all tasks                         ║│ccess     │ 
- │     2    │  d         Show task details                        ║│iled (1)  │ 
- │          │  f         Filter tasks                             ║│          │ 
+ └──────────│  ?         Show this help                           ↑│──────────┘ 
+ ┌ Tasks ───│                                                     ║│──────────┐ 
+ │     Id   │Other                                                ║│atus      │ 
+ │>>   0    │  Ctrl+a    Select all tasks                         ║│nning     │ 
+ │     1    │  d         Show task details                        ║│ccess     │ 
+ │     2    │  f         Filter tasks                             ║│iled (1)  │ 
  │          │  s         Sort tasks                               ║│          │ 
  │          │  v         Toggle group view                        ║│          │ 
+ │          │  Tab       Sessions view (if configured)            ║│          │ 
  │          │  c         Edit config file                         ║│          │ 
  │          │  q         Quit                                     ║│          │ 
  │          │  Esc       Clear selection/filter                   █│          │ 
